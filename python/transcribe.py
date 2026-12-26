@@ -34,6 +34,10 @@ CHUNK_MS = 100
 CHUNK_FRAMES = SAMPLE_RATE * CHUNK_MS // 1000
 
 
+class InvalidWavFormat(ValueError):
+    """The WAV file does not match the input session's PCM format."""
+
+
 def session(language: str) -> dict:
     """A transcription session: each turn ends at a pause and is transcribed, never answered."""
     return {
@@ -80,7 +84,7 @@ async def pump_file(conn, path: str, stop: asyncio.Event) -> None:
     """Stream a WAV file at real time, as if it were being spoken now."""
     with wave.open(path, "rb") as wav:
         if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, SAMPLE_RATE):
-            sys.exit(
+            raise InvalidWavFormat(
                 f"{path} must be mono, 16-bit, {SAMPLE_RATE} Hz. Convert with: "
                 f"afconvert -f WAVE -d LEI16@{SAMPLE_RATE} -c 1 in.wav out.wav"
             )
@@ -185,6 +189,7 @@ async def main(args) -> None:
             printer.cancel()
             await asyncio.gather(pump, printer, return_exceptions=True)
 
+
 def parse_args():
     parser = argparse.ArgumentParser(description="Speech to text on Dialog-RSN-1.")
     parser.add_argument("--url", help=f"realtime URL (default {DEFAULT_URL})")
@@ -207,5 +212,7 @@ if __name__ == "__main__":
         sys.exit(0)
     try:
         asyncio.run(main(args))
+    except InvalidWavFormat as exc:
+        raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:
         print("\nbye")

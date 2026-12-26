@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
 from prompt import GREETING, INSTRUCTIONS
-from transcribe import DEFAULT_URL, MODEL, SAMPLE_RATE, pick_device, pump_file, pump_microphone
+from transcribe import DEFAULT_URL, MODEL, SAMPLE_RATE, InvalidWavFormat, pick_device, pump_file, pump_microphone
 
 SESSION = {
     "type": "realtime",
@@ -123,8 +123,6 @@ async def main(args) -> None:
             printer.cancel()
             await asyncio.gather(pump, printer, return_exceptions=True)
 
-
-
 def parse_args():
     parser = argparse.ArgumentParser(description="Voice-in, text-out support agent.")
     parser.add_argument("--url", help=f"realtime URL (default {DEFAULT_URL})")
@@ -145,5 +143,7 @@ if __name__ == "__main__":
         sys.exit(0)
     try:
         asyncio.run(main(args))
+    except InvalidWavFormat as exc:
+        raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:
         print("\nbye")

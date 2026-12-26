@@ -2,7 +2,9 @@ import asyncio
 import importlib
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+import wave
 from types import SimpleNamespace as Event
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).parent))
@@ -11,6 +13,17 @@ sys.modules.setdefault('openai',Event(AsyncOpenAI=object))
 sys.modules.setdefault('dotenv',Event(load_dotenv=lambda *a,**kw:None))
 
 class AudioFailureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_wrong_wav_format_is_an_ordinary_worker_error(self):
+        module = importlib.import_module('transcribe')
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'stereo.wav')
+            with wave.open(path, 'wb') as wav:
+                wav.setparams((2, 2, 24000, 0, 'NONE', 'not compressed'))
+                wav.writeframes(bytes(4))
+            task = asyncio.create_task(module.pump_file(None, path, asyncio.Event()))
+            with self.assertRaisesRegex(module.InvalidWavFormat, 'must be mono'):
+                await task
+
     async def test_worker_errors_propagate_and_the_other_worker_is_closed(self):
         for name,printer_name in [('transcribe','print_transcript'),('support_agent','print_conversation')]:
             for file_mode in (False,True):
