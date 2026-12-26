@@ -22,7 +22,7 @@ class TranscriptCleanupTest(unittest.IsolatedAsyncioTestCase):
                 return events()
         opened=mock_open()
         with patch('builtins.open',opened):
-            task=asyncio.create_task(print_transcript(Connection(),False,'notes.txt',asyncio.Event()))
+            task=asyncio.create_task(print_transcript(Connection(),'notes.txt',asyncio.Event()))
             await waiting.wait()
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):await task
