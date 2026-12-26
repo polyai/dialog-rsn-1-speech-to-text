@@ -9,12 +9,12 @@
 //   npm run transcribe -- --file call.wav           a 24 kHz mono PCM16 WAV instead of the mic
 //   npm run transcribe -- --list-devices            pick a microphone by name or index
 
-import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import naudiodon from "naudiodon2";
 import OpenAI from "openai";
 import { OpenAIRealtimeWS } from "openai/realtime/ws";
+import { readWav } from "./wav.js";
 
 const DEFAULT_URL = "wss://api.studio.poly.ai/v1/realtime";
 
@@ -87,41 +87,9 @@ function pumpMicrophone(rt, deviceId) {
   return () => io.quit();
 }
 
-/** The PCM16 payload of a WAV file, checked for the rate and shape the session declares. */
-function readWav(path) {
-  const buf = readFileSync(path);
-  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
-    throw new Error(`${path} is not a WAV file`);
-  }
-  let offset = 12;
-  let format = null;
-  while (offset + 8 <= buf.length) {
-    const id = buf.toString("ascii", offset, offset + 4);
-    const size = buf.readUInt32LE(offset + 4);
-    const body = offset + 8;
-    if (id === "fmt ") {
-      format = {
-        channels: buf.readUInt16LE(body + 2),
-        rate: buf.readUInt32LE(body + 4),
-        bits: buf.readUInt16LE(body + 14),
-      };
-    } else if (id === "data") {
-      if (!format || format.channels !== 1 || format.bits !== 16 || format.rate !== SAMPLE_RATE) {
-        throw new Error(
-          `${path} must be mono, 16-bit, ${SAMPLE_RATE} Hz. Convert with: ` +
-            `afconvert -f WAVE -d LEI16@${SAMPLE_RATE} -c 1 in.wav out.wav`,
-        );
-      }
-      return buf.subarray(body, body + size);
-    }
-    offset = body + size + (size % 2);
-  }
-  throw new Error(`${path} has no data chunk`);
-}
-
 /** Stream a WAV file at real time, as if it were being spoken now. */
 async function pumpFile(rt, path) {
-  const pcm = readWav(path);
+  const pcm = readWav(path, SAMPLE_RATE);
   const bytesPerChunk = CHUNK_FRAMES * 2;
   const started = performance.now();
   let sent = 0;
