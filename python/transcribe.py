@@ -34,6 +34,10 @@ CHUNK_MS = 100
 CHUNK_FRAMES = SAMPLE_RATE * CHUNK_MS // 1000
 
 
+class InvalidWavFormat(ValueError):
+    """The WAV file does not match the input session's PCM format."""
+
+
 def session(language: str) -> dict:
     """A transcription session: each turn ends at a pause and is transcribed, never answered."""
     return {
@@ -80,7 +84,7 @@ async def pump_file(conn, path: str, stop: asyncio.Event) -> None:
     """Stream a WAV file at real time, as if it were being spoken now."""
     with wave.open(path, "rb") as wav:
         if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, SAMPLE_RATE):
-            sys.exit(
+            raise InvalidWavFormat(
                 f"{path} must be mono, 16-bit, {SAMPLE_RATE} Hz. Convert with: "
                 f"afconvert -f WAVE -d LEI16@{SAMPLE_RATE} -c 1 in.wav out.wav"
             )
@@ -166,16 +170,24 @@ async def main(args) -> None:
         model=MODEL, extra_query={"intent": "transcription"}
     ) as conn:
         await conn.session.update(session=session(args.language))
+        device = None if args.file else pick_device(args.device)
         printer = asyncio.create_task(print_transcript(conn, args.out, stop))
-        if args.file:
-            await pump_file(conn, args.file, stop)
-            # Give the last turn time to come back before closing.
-            await asyncio.wait({printer}, timeout=15)
-        else:
-            pump = asyncio.create_task(pump_microphone(conn, pick_device(args.device), stop))
-            await asyncio.wait({printer, pump}, return_when=asyncio.FIRST_COMPLETED)
+        pump = asyncio.create_task(
+            pump_file(conn, args.file, stop) if args.file
+            else pump_microphone(conn, device, stop)
+        )
+        try:
+            done, _ = await asyncio.wait({printer, pump}, return_when=asyncio.FIRST_COMPLETED)
+            if args.file and pump in done:
+                pump.result()
+                await asyncio.wait({printer}, timeout=15)
+            for task in (printer, pump):
+                if task.done():
+                    task.result()
+        finally:
             pump.cancel()
-        printer.cancel()
+            printer.cancel()
+            await asyncio.gather(pump, printer, return_exceptions=True)
 
 
 def parse_args():
@@ -200,5 +212,7 @@ if __name__ == "__main__":
         sys.exit(0)
     try:
         asyncio.run(main(args))
+    except InvalidWavFormat as exc:
+        raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:
         print("\nbye")

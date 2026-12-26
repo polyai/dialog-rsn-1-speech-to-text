@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
 from prompt import GREETING, INSTRUCTIONS
-from transcribe import DEFAULT_URL, MODEL, SAMPLE_RATE, pick_device, pump_file, pump_microphone
+from transcribe import DEFAULT_URL, MODEL, SAMPLE_RATE, InvalidWavFormat, pick_device, pump_file, pump_microphone
 
 SESSION = {
     "type": "realtime",
@@ -104,16 +104,24 @@ async def main(args) -> None:
                 "content": [{"type": "output_text", "text": GREETING}],
             }
         )
+        device = None if args.file else pick_device(args.device)
         printer = asyncio.create_task(print_conversation(conn, stop))
-        if args.file:
-            await pump_file(conn, args.file, stop)
-            await asyncio.wait({printer}, timeout=20)
-        else:
-            pump = asyncio.create_task(pump_microphone(conn, pick_device(args.device), stop))
-            await asyncio.wait({printer, pump}, return_when=asyncio.FIRST_COMPLETED)
+        pump = asyncio.create_task(
+            pump_file(conn, args.file, stop) if args.file
+            else pump_microphone(conn, device, stop)
+        )
+        try:
+            done, _ = await asyncio.wait({printer, pump}, return_when=asyncio.FIRST_COMPLETED)
+            if args.file and pump in done:
+                pump.result()
+                await asyncio.wait({printer}, timeout=20)
+            for task in (printer, pump):
+                if task.done():
+                    task.result()
+        finally:
             pump.cancel()
-        printer.cancel()
-
+            printer.cancel()
+            await asyncio.gather(pump, printer, return_exceptions=True)
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Voice-in, text-out support agent.")
@@ -135,5 +143,7 @@ if __name__ == "__main__":
         sys.exit(0)
     try:
         asyncio.run(main(args))
+    except InvalidWavFormat as exc:
+        raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:
         print("\nbye")
