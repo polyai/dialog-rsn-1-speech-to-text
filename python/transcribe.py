@@ -112,30 +112,32 @@ async def print_transcript(conn, out_path: str | None, stop: asyncio.Event):
             out.write(f"{stamp}  {text.strip()}\n")
             out.flush()
 
-    async for event in conn:
-        kind = event.type
-        if kind == "session.updated":
-            print(f"[connected to {MODEL}]  speak when ready, Ctrl-C to quit\n")
-        elif kind == "input_audio_buffer.speech_started":
-            print("…", end="", flush=True)
-        elif kind == "conversation.item.input_audio_transcription.delta":
-            if not partial:
-                print("\r\033[K", end="")
-            partial += event.delta
-            print(event.delta, end="", flush=True)
-        elif kind == "conversation.item.input_audio_transcription.completed":
-            line(event.transcript)
-            partial = ""
-        elif kind == "conversation.item.input_audio_transcription.failed":
-            print(f"\r\033[K[not transcribed] {event.error.message}", file=sys.stderr)
-            partial = ""
-        elif kind == "error":
-            print(f"[error] {event.error.message}", file=sys.stderr)
-            if event.error.type == "invalid_request_error":
-                stop.set()
-                break
-    if out:
-        out.close()
+    try:
+        async for event in conn:
+            kind = event.type
+            if kind == "session.updated":
+                print(f"[connected to {MODEL}]  speak when ready, Ctrl-C to quit\n")
+            elif kind == "input_audio_buffer.speech_started":
+                print("…", end="", flush=True)
+            elif kind == "conversation.item.input_audio_transcription.delta":
+                if not partial:
+                    print("\r\033[K", end="")
+                partial += event.delta
+                print(event.delta, end="", flush=True)
+            elif kind == "conversation.item.input_audio_transcription.completed":
+                line(event.transcript)
+                partial = ""
+            elif kind == "conversation.item.input_audio_transcription.failed":
+                print(f"\r\033[K[not transcribed] {event.error.message}", file=sys.stderr)
+                partial = ""
+            elif kind == "error":
+                print(f"[error] {event.error.message}", file=sys.stderr)
+                if event.error.type == "invalid_request_error":
+                    stop.set()
+                    break
+    finally:
+        if out:
+            out.close()
 
 
 def pick_device(name: str | None):
